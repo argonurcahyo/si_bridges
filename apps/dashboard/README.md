@@ -2,11 +2,12 @@
 
 Prototipe frontend HydroTwin-AI dengan dua use case dan tiga tampilan:
 
-| Rute | Tampilan | Use case | Isi |
-|---|---|---|---|
-| `/ops` | Dashboard Operasional | EWS | Monitoring TMA, simulasi debit, peta 2D/3D, rekomendasi, keputusan operator, log audit |
-| `/warga` | PWA Warga | EWS | Kartu peringatan mobile: level, estimasi tiba, puncak, teks final, langkah evakuasi |
-| `/rencana` | Konsol Perencana | Simulator | Parameter skenario, heatmap kedalaman per kelurahan, dampak skenario, Executive Brief |
+| Rute          | Tampilan              | Use case     | Isi                                                                                    |
+| ------------- | --------------------- | ------------ | -------------------------------------------------------------------------------------- |
+| `/ops`        | Dashboard Operasional | EWS          | Monitoring TMA, simulasi debit, peta 2D/3D, rekomendasi, keputusan operator, log audit |
+| `/warga`      | PWA Warga             | EWS          | Kartu peringatan mobile: level, estimasi tiba, puncak, teks final, langkah evakuasi    |
+| `/rencana`    | Konsol Perencana      | Simulator    | Parameter skenario, heatmap kedalaman per kelurahan, dampak skenario, Executive Brief  |
+| `/playground` | LLM Playground        | Uji coba LLM | Chat streaming, thinking mode, sampling, limit & pemakaian                             |
 
 Data dan simulasi masih mock (mode latihan). Semua angka diberi label mock atau ilustratif.
 
@@ -21,6 +22,8 @@ cp .env.example .env.local
 pnpm install
 pnpm dev
 ```
+
+Untuk `/playground`, isi `LLM_API_KEY` di `apps/dashboard/.env.local` (tanpa prefix `VITE_`, server-side saja) atau environment variable, lalu jalankan `pnpm dev`. API key tidak pernah dikirim ke browser; proxy `/api/llm/*` hanya aktif lewat `pnpm dev` / `pnpm preview`. Riwayat chat playground otomatis disimpan ke SQLite lokal di `apps/dashboard/.data/llm-playground.sqlite` (gitignored); tombol Clear / Hapus riwayat akan menghapusnya dari DB.
 
 ## Skrip
 

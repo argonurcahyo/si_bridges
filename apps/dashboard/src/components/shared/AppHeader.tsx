@@ -1,4 +1,10 @@
-import { Droplets, LayoutDashboard, SlidersHorizontal, Smartphone } from "lucide-react";
+import {
+  Droplets,
+  LayoutDashboard,
+  MessageSquare,
+  SlidersHorizontal,
+  Smartphone,
+} from "lucide-react";
 import { NavLink } from "react-router";
 import { StatusSheet } from "@/features/status/StatusSheet";
 import { teks } from "@/i18n/teks";
@@ -11,6 +17,7 @@ import { ThemeToggle } from "./ThemeToggle";
 const NAV = [
   { to: "/ops", label: teks.nav.operator, icon: LayoutDashboard },
   { to: "/rencana", label: teks.nav.perencana, icon: SlidersHorizontal },
+  { to: "/playground", label: teks.nav.playground, icon: MessageSquare },
   { to: "/warga", label: teks.nav.warga, icon: Smartphone },
 ] as const;
 

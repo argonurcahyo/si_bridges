@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Local LLM Playground SQLite database (chat history)
+.data/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
