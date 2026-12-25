@@ -1,11 +1,20 @@
-import { Outlet } from "react-router";
+import { Outlet, useLocation } from "react-router";
 import { AppHeader } from "@/components/shared/AppHeader";
 import { DisclaimerBanner } from "@/components/shared/DisclaimerBanner";
 import { teks } from "@/i18n/teks";
+import { cn } from "@/lib/utils";
 
 export function OpsLayout() {
+  const { pathname } = useLocation();
+  const fullBleed = pathname === "/playground";
+
   return (
-    <div className="bg-background text-foreground relative isolate flex min-h-dvh flex-col overflow-hidden">
+    <div
+      className={cn(
+        "bg-background text-foreground relative isolate flex flex-col overflow-hidden",
+        fullBleed ? "h-dvh" : "min-h-dvh",
+      )}
+    >
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
         <div className="absolute -top-40 -left-24 size-[32rem] rounded-full bg-sky-500/15 blur-3xl dark:bg-sky-500/20" />
         <div className="absolute top-1/3 -right-32 size-[30rem] rounded-full bg-violet-500/15 blur-3xl dark:bg-violet-500/15" />
@@ -19,12 +28,14 @@ export function OpsLayout() {
         {teks.lewatiKeKonten}
       </a>
       <AppHeader />
-      <main id="konten" className="flex-1">
+      <main id="konten" className={cn("flex-1", fullBleed && "min-h-0 overflow-hidden")}>
         <Outlet />
       </main>
-      <footer className="border-border/60 border-t">
-        <DisclaimerBanner />
-      </footer>
+      {fullBleed ? null : (
+        <footer className="border-border/60 border-t">
+          <DisclaimerBanner />
+        </footer>
+      )}
     </div>
   );
 }

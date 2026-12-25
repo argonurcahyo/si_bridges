@@ -2,29 +2,34 @@ import {
   Bot,
   Brain,
   Check,
+  ChevronDown,
   Copy,
-  Database,
   Gauge,
   Loader2,
-  MessageSquare,
+  Menu,
+  Plus,
   RefreshCw,
   Send,
-  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   TriangleAlert,
-  User,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LlmHistoryPanel } from "@/features/playground/LlmHistoryPanel";
 import { LlmLimitsPanel, type SessionUsage } from "@/features/playground/LlmLimitsPanel";
 import { LlmSettingsPanel } from "@/features/playground/LlmSettingsPanel";
+import { LlmThreadSidebar } from "@/features/playground/LlmThreadSidebar";
 import { MarkdownContent } from "@/features/playground/MarkdownContent";
-import { Panel } from "@/components/shared/Panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { teks } from "@/i18n/teks";
 import { formatAngka, formatWaktuWib } from "@/lib/format";
@@ -71,6 +76,30 @@ function isAbortError(error: unknown, signal: AbortSignal): boolean {
   return signal.aborted || (error instanceof Error && error.name === "AbortError");
 }
 
+function toUiMessage(message: {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  reasoning: string | null;
+  usage: ChatUsage | null;
+  elapsedMs: number | null;
+  firstTokenMs: number | null;
+  stopped: boolean;
+  model: string | null;
+}): UiMessage {
+  return {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    reasoning: message.reasoning ?? "",
+    usage: message.usage,
+    elapsedMs: message.elapsedMs ?? undefined,
+    firstTokenMs: message.firstTokenMs,
+    stopped: message.stopped,
+    model: message.model,
+  };
+}
+
 export function LlmPlaygroundPage() {
   const t = teks.playground;
   const [meta, setMeta] = useState<LlmMeta | null>(null);
@@ -103,8 +132,13 @@ export function LlmPlaygroundPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<HistoryConversationSummary[]>([]);
 
+  const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [limitsOpen, setLimitsOpen] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const conversationIdRef = useRef<string | null>(null);
   const messagesRef = useRef<UiMessage[]>([]);
   const sessionVersionRef = useRef(0);
@@ -159,17 +193,7 @@ export function LlmPlaygroundPage() {
         if (cancelled) return;
         setConversations(list);
         if (conversation && conversation.messages.length > 0 && messagesRef.current.length === 0) {
-          const loadedMessages: UiMessage[] = conversation.messages.map((message) => ({
-            id: message.id,
-            role: message.role,
-            content: message.content,
-            reasoning: message.reasoning ?? "",
-            usage: message.usage,
-            elapsedMs: message.elapsedMs ?? undefined,
-            firstTokenMs: message.firstTokenMs,
-            stopped: message.stopped,
-            model: message.model,
-          }));
+          const loadedMessages = conversation.messages.map(toUiMessage);
           messagesRef.current = loadedMessages;
           conversationIdRef.current = conversation.id;
           setMessages(loadedMessages);
@@ -193,6 +217,13 @@ export function LlmPlaygroundPage() {
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages, loading]);
+
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+  }, [input]);
 
   const applyRecommended = useCallback((mode: ThinkingMode) => {
     if (mode === "off") {
@@ -247,12 +278,12 @@ export function LlmPlaygroundPage() {
     [refreshConversationList],
   );
 
-  const handleSend = async () => {
-    const text = input.trim();
+  const handleSend = async (overrideText?: string) => {
+    const text = (overrideText ?? input).trim();
     if (!text || loading) return;
 
     setChatError(null);
-    setInput("");
+    if (overrideText === undefined) setInput("");
 
     const modeAtSend = thinkingMode;
     const messagesAtStart = messages;
@@ -441,28 +472,24 @@ export function LlmPlaygroundPage() {
     setChatError(null);
     setHistorySavedAt(null);
     setHistoryError(null);
+    setMobileThreadsOpen(false);
   };
 
   const handleSelectThread = async (id: string) => {
-    if (id === conversationIdRef.current || historyLoading) return;
+    if (id === conversationIdRef.current) {
+      setMobileThreadsOpen(false);
+      return;
+    }
+    if (historyLoading) return;
     cancelActiveRun();
+    setMobileThreadsOpen(false);
     conversationIdRef.current = id;
     setConversationId(id);
     setHistoryLoading(true);
     setChatError(null);
     try {
       const conversation = await fetchConversation(id);
-      const loadedMessages: UiMessage[] = conversation.messages.map((message) => ({
-        id: message.id,
-        role: message.role,
-        content: message.content,
-        reasoning: message.reasoning ?? "",
-        usage: message.usage,
-        elapsedMs: message.elapsedMs ?? undefined,
-        firstTokenMs: message.firstTokenMs,
-        stopped: message.stopped,
-        model: message.model,
-      }));
+      const loadedMessages = conversation.messages.map(toUiMessage);
       messagesRef.current = loadedMessages;
       setMessages(loadedMessages);
       setHistorySavedAt(conversation.updatedAt);
@@ -544,199 +571,197 @@ export function LlmPlaygroundPage() {
       : configured && meta.upstream.checkedAt === null
         ? "bg-muted-foreground"
         : "bg-rose-500";
+  const activeTitle = conversations.find((item) => item.id === conversationId)?.title ?? null;
+  const modelName = meta?.model ?? "qwen4-35b-a3b";
 
   return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <section className="flex flex-wrap items-start justify-between gap-4">
-        <div className="max-w-3xl space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">{t.judul}</h1>
-            <Badge variant="outline">POC</Badge>
-          </div>
-          <p className="text-muted-foreground text-sm">{t.subjudul}</p>
-          <p className="text-muted-foreground flex items-start gap-1.5 text-xs">
-            <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-            {t.catatanKeamanan}
-          </p>
-        </div>
+    <div className="flex h-full min-h-0">
+      <aside className="border-border/60 bg-card/40 hidden w-72 shrink-0 border-r backdrop-blur lg:flex lg:flex-col">
+        <LlmThreadSidebar
+          conversations={conversations}
+          activeId={conversationId}
+          loading={historyLoading}
+          saving={historySaving}
+          error={historyError}
+          onNew={handleNewThread}
+          onSelect={(id) => void handleSelectThread(id)}
+          onDelete={(id) => void handleDeleteThread(id)}
+        />
+      </aside>
 
-        <Card size="sm" className="w-full max-w-md">
-          <CardContent className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-semibold">
-                <span className={cn("size-2 rounded-full", statusDotClass)} />
-                {statusLabel}
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="border-border/60 bg-background/70 flex shrink-0 items-center gap-2 border-b px-3 py-2.5 backdrop-blur sm:px-4">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="lg:hidden"
+            onClick={() => setMobileThreadsOpen(true)}
+            aria-label={t.chat.bukaDaftar}
+          >
+            <Menu className="size-5" aria-hidden="true" />
+          </Button>
+
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-sm font-semibold">{activeTitle ?? t.chat.judulBaru}</h1>
+            <p className="text-muted-foreground flex items-center gap-1.5 truncate text-[11px]">
+              <span className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)} />
+              <span className="truncate">
+                {statusLabel} · {modelName}
+                {historySaving ? ` · ${t.history.menyimpan}` : null}
               </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void loadMeta(true)}
-                disabled={checking || (meta !== null && !configured)}
-              >
-                <RefreshCw
-                  className={cn("size-3.5", checking && "animate-spin")}
-                  aria-hidden="true"
-                />
-                {checking ? t.memeriksa : t.cekKoneksi}
-              </Button>
-            </div>
-            <dl className="grid gap-1 text-xs">
-              <div className="flex justify-between gap-2">
-                <dt className="text-muted-foreground">{t.model}</dt>
-                <dd className="font-mono">{meta?.model ?? "qwen4-35b-a3b"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-muted-foreground">{t.baseUrl}</dt>
-                <dd className="max-w-[230px] truncate font-mono">{meta?.baseUrl ?? "—"}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-muted-foreground">{t.terakhirDicek}</dt>
-                <dd className="tabular-nums">
-                  {meta?.upstream.checkedAt
-                    ? formatWaktuWib(new Date(meta.upstream.checkedAt))
-                    : t.belumDicek}
-                </dd>
-              </div>
-            </dl>
-            {statusError ? (
-              <p className="text-[11px] break-words text-rose-600 dark:text-rose-400">
-                {statusError}
-              </p>
-            ) : null}
-            {upstreamOk ? (
-              <p className="text-muted-foreground text-[11px]">
-                {t.modelTersedia} · max_model_len{" "}
-                {meta?.upstream.currentModelMaxLen
-                  ? formatAngka(meta.upstream.currentModelMaxLen, 0)
-                  : "—"}
-              </p>
-            ) : null}
-          </CardContent>
-        </Card>
-      </section>
+            </p>
+          </div>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_390px]">
-        <Panel
-          title={t.chat.judul}
-          description={t.chat.deskripsi}
-          icon={MessageSquare}
-          tone="cyan"
-          className="min-h-[640px]"
-        >
-          <div className="flex min-h-0 flex-1 flex-col gap-3">
-            <div
-              ref={scrollRef}
-              className="max-h-[58vh] min-h-[420px] flex-1 space-y-4 overflow-y-auto pr-1"
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setSettingsOpen(true)}
+              aria-label={t.pengaturan.judul}
             >
-              {messages.length === 0 ? (
-                <div className="flex h-full min-h-[400px] flex-col items-center justify-center gap-4 py-8 text-center">
-                  <span className="grid size-14 place-items-center rounded-2xl bg-cyan-500/15 text-cyan-500">
-                    <MessageSquare className="size-6" aria-hidden="true" />
-                  </span>
-                  <p className="text-muted-foreground max-w-sm text-sm">{t.chat.kosong}</p>
-                  <div className="space-y-2">
-                    <p className="text-muted-foreground flex items-center justify-center gap-1.5 text-xs font-medium">
-                      <Sparkles className="size-3.5" aria-hidden="true" />
-                      {t.chat.saran}
-                    </p>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {SUGGESTION_KEYS.map((key) => (
-                        <Button
-                          key={key}
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setInput(t.chat[key])}
-                        >
-                          {t.chat[key]}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                messages.map((message) => {
-                  const isUser = message.role === "user";
-                  const hasReasoning = showReasoning && Boolean((message.reasoning ?? "").trim());
-                  const waitingContent =
-                    !isUser && loading && !message.content && !message.reasoning;
-                  return (
-                    <div
-                      key={message.id}
-                      className={cn("flex", isUser ? "justify-end" : "justify-start")}
-                    >
-                      <div
-                        className={cn(
-                          "max-w-[88%] space-y-2 rounded-2xl border px-3 py-2 text-sm shadow-sm",
-                          isUser
-                            ? "border-primary/20 bg-primary text-primary-foreground"
-                            : "bg-card",
-                        )}
-                      >
-                        <div
-                          className={cn(
-                            "flex items-center gap-1.5 text-[10px] font-semibold tracking-wide uppercase opacity-70",
-                            isUser ? "" : "text-muted-foreground",
-                          )}
-                        >
-                          {isUser ? (
-                            <User className="size-3" aria-hidden="true" />
-                          ) : (
-                            <Bot className="size-3" aria-hidden="true" />
-                          )}
-                          {isUser ? t.chat.kamu : t.chat.asisten}
-                        </div>
+              <SlidersHorizontal className="size-4" aria-hidden="true" />
+              <span className="hidden md:inline">{t.pengaturan.judul}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setLimitsOpen(true)}
+              aria-label={t.limit.judul}
+            >
+              <Gauge className="size-4" aria-hidden="true" />
+              <span className="hidden md:inline">{t.limit.judul}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleNewThread}
+              aria-label={t.history.threadBaru}
+              title={t.history.threadBaru}
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              <span className="hidden xl:inline">{t.history.threadBaru}</span>
+            </Button>
+          </div>
+        </header>
 
-                        {hasReasoning ? (
-                          <div className="rounded-lg border border-violet-500/20 bg-violet-500/5 p-2">
-                            <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold tracking-wide text-violet-600 uppercase dark:text-violet-300">
-                              <Brain className="size-3" aria-hidden="true" />
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6 sm:px-6">
+            {messages.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
+                <span className="grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-cyan-400 to-sky-600 text-white shadow-lg shadow-sky-500/25">
+                  <Sparkles className="size-6" aria-hidden="true" />
+                </span>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-semibold tracking-tight">{t.chat.kosongJudul}</h2>
+                  <p className="text-muted-foreground mx-auto max-w-md text-sm">{t.chat.kosong}</p>
+                </div>
+                <div className="grid w-full max-w-xl gap-2 pt-1 sm:grid-cols-3">
+                  {SUGGESTION_KEYS.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => void handleSend(t.chat[key])}
+                      disabled={loading}
+                      className="bg-card hover:border-primary/40 hover:bg-muted/50 rounded-xl border px-3 py-3 text-left text-xs leading-snug transition-colors disabled:opacity-50"
+                    >
+                      {t.chat[key]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-7">
+                {messages.map((message) => {
+                  const isUser = message.role === "user";
+                  const reasoning = (message.reasoning ?? "").trim();
+                  const hasReasoning = showReasoning && Boolean(reasoning);
+                  const reasoningTokens =
+                    message.usage?.completion_tokens_details?.reasoning_tokens ?? 0;
+                  const waiting = !isUser && loading && !message.content && !reasoning;
+                  const streamingReasoning =
+                    showReasoning && loading && !message.content && Boolean(reasoning);
+
+                  if (isUser) {
+                    return (
+                      <div key={message.id} className="flex justify-end">
+                        <div className="bg-primary text-primary-foreground max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-sm">
+                          {message.content}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={message.id} className="flex gap-3">
+                      <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-cyan-500 to-sky-600 text-white shadow-sm">
+                        <Bot className="size-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        {streamingReasoning ? (
+                          <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-3">
+                            <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-violet-600 dark:text-violet-300">
+                              <Brain className="size-3.5" aria-hidden="true" />
                               {t.chat.reasoning}
                             </p>
-                            <p className="text-muted-foreground max-h-48 overflow-y-auto font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
-                              {message.reasoning}
+                            <p className="text-muted-foreground max-h-44 overflow-y-auto font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap">
+                              {reasoning}
                             </p>
                           </div>
+                        ) : hasReasoning && showReasoning ? (
+                          <details className="group border-border/70 bg-muted/30 rounded-xl border text-xs">
+                            <summary className="text-muted-foreground flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 font-medium select-none">
+                              <Brain className="size-3.5 text-violet-500" aria-hidden="true" />
+                              {t.chat.reasoning}
+                              {reasoningTokens > 0 ? (
+                                <span className="text-[10px] font-normal opacity-70">
+                                  · {formatAngka(reasoningTokens, 0)} {t.limit.token}
+                                </span>
+                              ) : null}
+                              <ChevronDown
+                                className="ml-auto size-3.5 transition-transform group-open:rotate-180"
+                                aria-hidden="true"
+                              />
+                            </summary>
+                            <p className="text-muted-foreground max-h-56 overflow-y-auto border-t px-3 py-2.5 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap">
+                              {reasoning}
+                            </p>
+                          </details>
                         ) : null}
 
                         {message.content ? (
-                          isUser ? (
-                            <p className="leading-relaxed break-words whitespace-pre-wrap">
-                              {message.content}
-                            </p>
-                          ) : (
-                            <MarkdownContent>{message.content}</MarkdownContent>
-                          )
-                        ) : isUser ? null : waitingContent || loading ? (
-                          <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
-                            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                            {t.chat.menunggu}
-                          </p>
+                          <MarkdownContent>{message.content}</MarkdownContent>
+                        ) : waiting ? (
+                          <div
+                            className="flex items-center gap-1 py-2"
+                            aria-label={t.chat.menunggu}
+                          >
+                            <span className="bg-muted-foreground size-1.5 animate-bounce rounded-full [animation-delay:0ms]" />
+                            <span className="bg-muted-foreground size-1.5 animate-bounce rounded-full [animation-delay:150ms]" />
+                            <span className="bg-muted-foreground size-1.5 animate-bounce rounded-full [animation-delay:300ms]" />
+                          </div>
                         ) : message.stopped ? (
                           <p className="text-muted-foreground text-xs italic">
                             {t.chat.dihentikan}
                           </p>
                         ) : null}
 
-                        {!isUser &&
-                        (message.usage ||
-                          message.elapsedMs !== undefined ||
-                          message.stopped ||
-                          message.model) ? (
-                          <div className="text-muted-foreground border-border/50 flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-1 text-[10px] tabular-nums">
+                        {message.content ||
+                        message.usage ||
+                        message.elapsedMs !== undefined ||
+                        message.stopped ? (
+                          <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-[10px] tabular-nums">
                             {message.usage ? (
                               <span>
                                 {t.chat.tokenPrompt}{" "}
                                 {formatAngka(message.usage.prompt_tokens ?? 0, 0)} ·{" "}
                                 {t.chat.tokenCompletion}{" "}
                                 {formatAngka(message.usage.completion_tokens ?? 0, 0)} ·{" "}
-                                {t.chat.tokenReasoning}{" "}
-                                {formatAngka(
-                                  message.usage.completion_tokens_details?.reasoning_tokens ?? 0,
-                                  0,
-                                )}{" "}
-                                · {t.chat.tokenTotal}{" "}
+                                {t.chat.tokenReasoning} {formatAngka(reasoningTokens, 0)} ·{" "}
+                                {t.chat.tokenTotal}{" "}
                                 {formatAngka(message.usage.total_tokens ?? 0, 0)}
                               </span>
                             ) : null}
@@ -752,10 +777,10 @@ export function LlmPlaygroundPage() {
                                 type="button"
                                 variant="ghost"
                                 size="icon-xs"
-                                className="ml-auto"
                                 onClick={() => void handleCopy(message.id, message.content)}
                                 aria-label={t.chat.salin}
                                 title={copiedId === message.id ? t.chat.tersalin : t.chat.salin}
+                                className="ml-auto"
                               >
                                 {copiedId === message.id ? (
                                   <Check className="size-3" aria-hidden="true" />
@@ -769,98 +794,135 @@ export function LlmPlaygroundPage() {
                       </div>
                     </div>
                   );
-                })
-              )}
-            </div>
-
-            {chatError ? (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300"
-              >
-                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                <div className="min-w-0 space-y-0.5">
-                  <p className="font-semibold">{t.chat.galat}</p>
-                  <p className="break-words">{chatError}</p>
-                </div>
+                })}
               </div>
-            ) : null}
+            )}
+          </div>
+        </div>
 
-            <div className="space-y-1.5 border-t pt-3">
-              <div className="flex items-end gap-2">
-                <Textarea
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      void handleSend();
-                    }
-                  }}
-                  placeholder={t.chat.placeholder}
-                  rows={2}
-                  className="min-h-16 resize-y"
-                  aria-label={t.chat.placeholder}
-                />
-                {loading ? (
-                  <Button type="button" variant="destructive" size="lg" onClick={handleStop}>
-                    <Square className="size-4" aria-hidden="true" />
-                    {t.chat.hentikan}
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    size="lg"
-                    onClick={() => void handleSend()}
-                    disabled={!input.trim()}
-                  >
-                    <Send className="size-4" aria-hidden="true" />
-                    {t.chat.kirim}
-                  </Button>
-                )}
-              </div>
-              <div className="text-muted-foreground flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>{t.chat.enterHint}</span>
-                  <span className="flex items-center gap-1">
-                    {historySaving ? (
-                      <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Database className="size-3" aria-hidden="true" />
-                    )}
-                    {historySaving
-                      ? t.history.menyimpan
-                      : historySavedAt
-                        ? `${t.history.tersimpanOtomatis} ${formatWaktuWib(new Date(historySavedAt))}`
-                        : t.history.belumDisimpan}
-                  </span>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => void handleClear()}
-                  disabled={messages.length === 0 && !loading}
-                >
-                  <Trash2 className="size-3" aria-hidden="true" />
-                  {t.chat.bersihkan}
-                </Button>
+        {chatError ? (
+          <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 sm:px-6">
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300"
+            >
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-semibold">{t.chat.galat}</p>
+                <p className="break-words">{chatError}</p>
               </div>
             </div>
           </div>
-        </Panel>
+        ) : null}
 
-        <div className="space-y-6">
-          <Panel
-            title={t.pengaturan.judul}
-            description={t.pengaturan.deskripsi}
-            icon={Sparkles}
-            tone="violet"
-          >
+        <div className="border-border/60 bg-background/80 shrink-0 border-t px-3 py-3 backdrop-blur sm:px-6">
+          <div className="mx-auto w-full max-w-3xl space-y-1.5">
+            <div className="bg-card focus-within:border-primary/50 focus-within:ring-primary/15 rounded-2xl border p-2 shadow-sm transition focus-within:ring-2">
+              <Textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                placeholder={t.chat.placeholder}
+                rows={1}
+                className="max-h-48 min-h-0 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0"
+                aria-label={t.chat.placeholder}
+              />
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
+                  <Badge variant="secondary" className="font-normal">
+                    {t.pengaturan.thinking}: {thinkingMode}
+                  </Badge>
+                  <span className="hidden truncate sm:inline">{t.chat.enterHint}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {loading ? (
+                    <Button type="button" variant="secondary" size="sm" onClick={handleStop}>
+                      <Square className="size-3.5" aria-hidden="true" />
+                      {t.chat.hentikan}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void handleSend()}
+                      disabled={!input.trim()}
+                    >
+                      <Send className="size-3.5" aria-hidden="true" />
+                      {t.chat.kirim}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="text-muted-foreground flex items-center justify-between gap-2 px-1 text-[10px]">
+              <span className="truncate">{t.footer}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                {loading ? (
+                  <span className="flex items-center gap-1">
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                    {t.chat.menunggu}
+                  </span>
+                ) : historySaving ? (
+                  <span className="flex items-center gap-1">
+                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                    {t.history.menyimpan}
+                  </span>
+                ) : historySavedAt ? (
+                  <span className="tabular-nums">
+                    {t.history.tersimpanOtomatis} {formatWaktuWib(new Date(historySavedAt))}
+                  </span>
+                ) : null}
+                {conversationId ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => void handleClear()}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 className="size-3" aria-hidden="true" />
+                    {t.chat.bersihkan}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <Sheet open={mobileThreadsOpen} onOpenChange={setMobileThreadsOpen}>
+        <SheetContent
+          side="left"
+          className="w-80 max-w-[85vw] p-0 sm:max-w-sm"
+          showCloseButton={false}
+        >
+          <LlmThreadSidebar
+            conversations={conversations}
+            activeId={conversationId}
+            loading={historyLoading}
+            saving={historySaving}
+            error={historyError}
+            onNew={handleNewThread}
+            onSelect={(id) => void handleSelectThread(id)}
+            onDelete={(id) => void handleDeleteThread(id)}
+          />
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+          <SheetHeader className="pr-10">
+            <SheetTitle>{t.pengaturan.judul}</SheetTitle>
+            <SheetDescription>{t.pengaturan.deskripsi}</SheetDescription>
+          </SheetHeader>
+          <div className="px-4 pb-6">
             <LlmSettingsPanel
               thinkingMode={thinkingMode}
               onThinkingModeChange={handleThinkingModeChange}
@@ -880,31 +942,79 @@ export function LlmPlaygroundPage() {
               onShowReasoningChange={setShowReasoning}
               onApplyRecommended={() => applyRecommended(thinkingMode)}
             />
-          </Panel>
+          </div>
+        </SheetContent>
+      </Sheet>
 
-          <Panel title={t.limit.judul} description={t.limit.deskripsi} icon={Gauge} tone="sky">
+      <Sheet open={limitsOpen} onOpenChange={setLimitsOpen}>
+        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-md">
+          <SheetHeader className="pr-10">
+            <SheetTitle>{t.limit.judul}</SheetTitle>
+            <SheetDescription>{t.limit.deskripsi}</SheetDescription>
+          </SheetHeader>
+          <div className="space-y-5 px-4 pb-6">
+            <div className="space-y-2 rounded-xl border p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <span className={cn("size-2 rounded-full", statusDotClass)} />
+                  {statusLabel}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadMeta(true)}
+                  disabled={checking || (meta !== null && !configured)}
+                >
+                  <RefreshCw
+                    className={cn("size-3.5", checking && "animate-spin")}
+                    aria-hidden="true"
+                  />
+                  {checking ? t.memeriksa : t.cekKoneksi}
+                </Button>
+              </div>
+              <dl className="grid gap-1">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">{t.model}</dt>
+                  <dd className="font-mono">{modelName}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">{t.baseUrl}</dt>
+                  <dd className="max-w-[230px] truncate font-mono">{meta?.baseUrl ?? "—"}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">{t.terakhirDicek}</dt>
+                  <dd className="tabular-nums">
+                    {meta?.upstream.checkedAt
+                      ? formatWaktuWib(new Date(meta.upstream.checkedAt))
+                      : t.belumDicek}
+                  </dd>
+                </div>
+              </dl>
+              {statusError ? (
+                <p className="text-[11px] break-words text-rose-600 dark:text-rose-400">
+                  {statusError}
+                </p>
+              ) : null}
+              {upstreamOk ? (
+                <p className="text-muted-foreground text-[11px]">
+                  {t.modelTersedia} · max_model_len{" "}
+                  {meta?.upstream.currentModelMaxLen
+                    ? formatAngka(meta.upstream.currentModelMaxLen, 0)
+                    : "—"}
+                </p>
+              ) : null}
+            </div>
+
             <LlmLimitsPanel
               meta={meta}
               sessionUsage={sessionUsage}
               lastPromptTokens={lastPromptTokens}
               onResetSession={handleResetSession}
             />
-          </Panel>
-
-          <LlmHistoryPanel
-            conversations={conversations}
-            activeId={conversationId}
-            loading={historyLoading}
-            saving={historySaving}
-            error={historyError}
-            onNew={handleNewThread}
-            onSelect={(id) => void handleSelectThread(id)}
-            onDelete={(id) => void handleDeleteThread(id)}
-          />
-        </div>
-      </div>
-
-      <p className="text-muted-foreground text-center text-xs">{t.footer}</p>
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
