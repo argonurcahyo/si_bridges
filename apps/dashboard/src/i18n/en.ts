@@ -426,6 +426,9 @@ export const en: Teks = {
       tokenTotal: "total",
       galat: "Request failed",
       dihentikan: "Stopped",
+      lengkap: "Complete",
+      terpotong: "Truncated - max tokens reached",
+      melanjutkanOtomatis: "Auto-continuing",
       enterHint: "Enter to send · Shift+Enter for new line",
     },
     pengaturan: {

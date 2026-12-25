@@ -85,6 +85,7 @@ function toUiMessage(message: {
   elapsedMs: number | null;
   firstTokenMs: number | null;
   stopped: boolean;
+  finishReason: string | null;
   model: string | null;
 }): UiMessage {
   return {
@@ -96,9 +97,39 @@ function toUiMessage(message: {
     elapsedMs: message.elapsedMs ?? undefined,
     firstTokenMs: message.firstTokenMs,
     stopped: message.stopped,
+    finishReason: message.finishReason,
     model: message.model,
   };
 }
+
+function mergeUsage(total: ChatUsage | null, next: ChatUsage | null): ChatUsage | null {
+  if (!next) return total;
+  if (!total) {
+    return {
+      prompt_tokens: next.prompt_tokens,
+      completion_tokens: next.completion_tokens,
+      total_tokens: next.total_tokens,
+      completion_tokens_details: next.completion_tokens_details,
+    };
+  }
+  const promptTokens = (total.prompt_tokens ?? 0) + (next.prompt_tokens ?? 0);
+  const completionTokens = (total.completion_tokens ?? 0) + (next.completion_tokens ?? 0);
+  const reasoningTokens =
+    (total.completion_tokens_details?.reasoning_tokens ?? 0) +
+    (next.completion_tokens_details?.reasoning_tokens ?? 0);
+  return {
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    total_tokens: (total.total_tokens ?? 0) + (next.total_tokens ?? 0),
+    completion_tokens_details: { reasoning_tokens: reasoningTokens },
+  };
+}
+
+const AUTO_CONTINUE_MAX = 2;
+const CONTINUE_INSTRUCTION =
+  "Continue your previous answer exactly from where it stopped. Do not repeat any text already written. " +
+  "Do not add an introduction. If you were in the middle of a sentence, list, table, or code block, " +
+  "continue seamlessly from the exact point.";
 
 export function LlmPlaygroundPage() {
   const t = teks.playground;
@@ -110,12 +141,14 @@ export function LlmPlaygroundPage() {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
+  const [autoContinueStep, setAutoContinueStep] = useState(0);
   const [chatError, setChatError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [thinkingMode, setThinkingMode] = useState<ThinkingMode>("low");
   const [systemPrompt, setSystemPrompt] = useState("");
-  const [maxTokens, setMaxTokens] = useState(1024);
+  const [maxTokens, setMaxTokens] = useState(4096);
   const [temperature, setTemperature] = useState(1);
   const [topP, setTopP] = useState(0.95);
   const [topK, setTopK] = useState(20);
@@ -261,6 +294,7 @@ export function LlmPlaygroundPage() {
             elapsedMs: message.elapsedMs,
             firstTokenMs: message.firstTokenMs,
             stopped: message.stopped,
+            finishReason: message.finishReason ?? null,
           })),
           mode,
         );
@@ -289,8 +323,6 @@ export function LlmPlaygroundPage() {
     const messagesAtStart = messages;
     const version = sessionVersionRef.current;
     let messagesToSave: UiMessage[] | null = null;
-    let localContent = "";
-    let localReasoning = "";
 
     const timestamp = Date.now();
     const userMessage: UiMessage = {
@@ -315,49 +347,88 @@ export function LlmPlaygroundPage() {
     };
 
     setMessages((previous) => [...previous, userMessage, assistantPlaceholder]);
+    setStreamingMessageId(assistantId);
+    setAutoContinueStep(0);
     setLoading(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
     const startedAt = performance.now();
 
+    let conversationForCall = conversation;
+    let accumulatedContent = "";
+    let accumulatedReasoning = "";
+    let accumulatedUsage: ChatUsage | null = null;
+    let accumulatedElapsedMs = 0;
+    let firstTokenMs: number | null = null;
+    let lastFinishReason: string | null = null;
+    let lastModel: string | null = null;
+    let lastPromptTokensFromCall: number | null = null;
+
     try {
-      const result = await streamChat({
-        messages: conversation,
-        thinkingMode: modeAtSend,
-        temperature,
-        topP,
-        topK,
-        presencePenalty,
-        maxTokens,
-        signal: controller.signal,
-        onDelta: (delta) => {
-          localContent += delta.content ?? "";
-          localReasoning += delta.reasoning ?? "";
-          setMessages((previous) =>
-            previous.map((message) =>
-              message.id === assistantId
-                ? {
-                    ...message,
-                    content: message.content + (delta.content ?? ""),
-                    reasoning: (message.reasoning ?? "") + (delta.reasoning ?? ""),
-                  }
-                : message,
-            ),
-          );
-        },
-      });
+      for (let attempt = 0; attempt <= AUTO_CONTINUE_MAX; attempt += 1) {
+        if (controller.signal.aborted) break;
+        if (attempt > 0) setAutoContinueStep(attempt);
+        const attemptResult = await streamChat({
+          messages: conversationForCall,
+          thinkingMode: modeAtSend,
+          temperature,
+          topP,
+          topK,
+          presencePenalty,
+          maxTokens,
+          signal: controller.signal,
+          onDelta: (delta) => {
+            accumulatedContent += delta.content ?? "";
+            accumulatedReasoning += delta.reasoning ?? "";
+            setMessages((previous) =>
+              previous.map((message) =>
+                message.id === assistantId
+                  ? {
+                      ...message,
+                      content: message.content + (delta.content ?? ""),
+                      reasoning: (message.reasoning ?? "") + (delta.reasoning ?? ""),
+                    }
+                  : message,
+              ),
+            );
+          },
+        });
+
+        accumulatedUsage = mergeUsage(accumulatedUsage, attemptResult.usage);
+        accumulatedElapsedMs += attemptResult.elapsedMs;
+        if (attempt === 0 && attemptResult.firstTokenMs !== null) {
+          firstTokenMs = attemptResult.firstTokenMs;
+        }
+        if (attemptResult.usage?.prompt_tokens) {
+          lastPromptTokensFromCall = attemptResult.usage.prompt_tokens;
+        }
+        lastFinishReason = attemptResult.finishReason;
+        lastModel = attemptResult.model ?? lastModel;
+
+        const canContinue =
+          attemptResult.finishReason === "length" &&
+          attempt < AUTO_CONTINUE_MAX &&
+          accumulatedContent.trim().length > 0;
+        if (!canContinue) break;
+
+        conversationForCall = [
+          ...conversationForCall,
+          { role: "assistant" as const, content: accumulatedContent },
+          { role: "user" as const, content: CONTINUE_INSTRUCTION },
+        ];
+      }
 
       const finalAssistant: UiMessage = {
         id: assistantId,
         role: "assistant",
-        content: result.content || localContent,
-        reasoning: result.reasoning || localReasoning,
-        usage: result.usage,
-        elapsedMs: result.elapsedMs,
-        firstTokenMs: result.firstTokenMs,
-        finishReason: result.finishReason,
-        model: result.model,
+        content: accumulatedContent,
+        reasoning: accumulatedReasoning,
+        usage: accumulatedUsage,
+        elapsedMs: accumulatedElapsedMs || performance.now() - startedAt,
+        firstTokenMs,
+        finishReason: lastFinishReason,
+        model: lastModel,
       };
       messagesToSave = [...messagesAtStart, userMessage, finalAssistant];
 
@@ -378,12 +449,14 @@ export function LlmPlaygroundPage() {
         ),
       );
 
-      if (result.usage) {
-        const promptTokens = result.usage.prompt_tokens ?? 0;
-        const completionTokens = result.usage.completion_tokens ?? 0;
-        const reasoningTokens = result.usage.completion_tokens_details?.reasoning_tokens ?? 0;
-        const totalTokens = result.usage.total_tokens ?? promptTokens + completionTokens;
-        if (promptTokens > 0) setLastPromptTokens(promptTokens);
+      if (accumulatedUsage) {
+        const promptTokens = accumulatedUsage.prompt_tokens ?? 0;
+        const completionTokens = accumulatedUsage.completion_tokens ?? 0;
+        const reasoningTokens = accumulatedUsage.completion_tokens_details?.reasoning_tokens ?? 0;
+        const totalTokens = accumulatedUsage.total_tokens ?? promptTokens + completionTokens;
+        if (lastPromptTokensFromCall && lastPromptTokensFromCall > 0) {
+          setLastPromptTokens(lastPromptTokensFromCall);
+        }
         setSessionUsage((previous) => ({
           prompt: previous.prompt + promptTokens,
           completion: previous.completion + completionTokens,
@@ -394,14 +467,15 @@ export function LlmPlaygroundPage() {
       }
     } catch (error) {
       if (isAbortError(error, controller.signal)) {
-        const elapsedMs = performance.now() - startedAt;
+        const elapsedMs = accumulatedElapsedMs || performance.now() - startedAt;
         const stoppedAssistant: UiMessage = {
           id: assistantId,
           role: "assistant",
-          content: localContent,
-          reasoning: localReasoning,
+          content: accumulatedContent,
+          reasoning: accumulatedReasoning,
           stopped: true,
           elapsedMs,
+          finishReason: lastFinishReason,
         };
         messagesToSave = [...messagesAtStart, userMessage, stoppedAssistant];
         setMessages((previous) =>
@@ -416,16 +490,17 @@ export function LlmPlaygroundPage() {
           ),
         );
       } else {
-        const elapsedMs = performance.now() - startedAt;
+        const elapsedMs = accumulatedElapsedMs || performance.now() - startedAt;
         const message = error instanceof Error ? error.message : String(error);
         const partialAssistant: UiMessage | null =
-          localContent || localReasoning
+          accumulatedContent || accumulatedReasoning
             ? {
                 id: assistantId,
                 role: "assistant",
-                content: localContent,
-                reasoning: localReasoning,
+                content: accumulatedContent,
+                reasoning: accumulatedReasoning,
                 elapsedMs,
+                finishReason: lastFinishReason,
               }
             : null;
         messagesToSave = partialAssistant
@@ -444,8 +519,10 @@ export function LlmPlaygroundPage() {
       if (messagesToSave && sessionVersionRef.current === version) {
         await persistConversation(messagesToSave, modeAtSend);
       }
+      setAutoContinueStep(0);
       if (abortRef.current === controller) {
         setLoading(false);
+        setStreamingMessageId(null);
         abortRef.current = null;
       }
       void loadMeta(false);
@@ -461,6 +538,8 @@ export function LlmPlaygroundPage() {
     abortRef.current = null;
     sessionVersionRef.current += 1;
     setLoading(false);
+    setStreamingMessageId(null);
+    setAutoContinueStep(0);
   };
 
   const handleNewThread = () => {
@@ -752,7 +831,9 @@ export function LlmPlaygroundPage() {
                         {message.content ||
                         message.usage ||
                         message.elapsedMs !== undefined ||
-                        message.stopped ? (
+                        message.stopped ||
+                        message.finishReason ||
+                        (message.id === streamingMessageId && autoContinueStep > 0) ? (
                           <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-[10px] tabular-nums">
                             {message.usage ? (
                               <span>
@@ -772,6 +853,27 @@ export function LlmPlaygroundPage() {
                               <span>TTFT {formatAngka(message.firstTokenMs / 1000, 2)}s</span>
                             ) : null}
                             {message.stopped ? <span>{t.chat.dihentikan}</span> : null}
+                            {!message.stopped &&
+                            message.id === streamingMessageId &&
+                            autoContinueStep > 0 ? (
+                              <span className="inline-flex items-center gap-1 font-medium text-violet-600 dark:text-violet-300">
+                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                {t.chat.melanjutkanOtomatis} ({autoContinueStep}/{AUTO_CONTINUE_MAX}
+                                )
+                              </span>
+                            ) : null}
+                            {!message.stopped && message.finishReason === "length" ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">
+                                <TriangleAlert className="size-3" aria-hidden="true" />
+                                {t.chat.terpotong}
+                              </span>
+                            ) : null}
+                            {!message.stopped && message.finishReason === "stop" ? (
+                              <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                                <Check className="size-3" aria-hidden="true" />
+                                {t.chat.lengkap}
+                              </span>
+                            ) : null}
                             {message.content ? (
                               <Button
                                 type="button"

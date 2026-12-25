@@ -420,6 +420,9 @@ export const id = {
       tokenTotal: "total",
       galat: "Permintaan gagal",
       dihentikan: "Dihentikan",
+      lengkap: "Lengkap",
+      terpotong: "Terpotong - batas max tokens",
+      melanjutkanOtomatis: "Melanjutkan otomatis",
       enterHint: "Enter untuk kirim · Shift+Enter untuk baris baru",
     },
     pengaturan: {

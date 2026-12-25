@@ -174,7 +174,7 @@ export function LlmSettingsPanel({
           label={t.maxTokens}
           value={maxTokens}
           min={64}
-          max={8192}
+          max={16384}
           step={64}
           digit={0}
           onChange={onMaxTokensChange}

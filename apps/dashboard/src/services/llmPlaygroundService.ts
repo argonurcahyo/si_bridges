@@ -106,6 +106,7 @@ export type HistoryMessage = {
   elapsedMs: number | null;
   firstTokenMs: number | null;
   stopped: boolean;
+  finishReason: string | null;
   createdAt: number;
 };
 
@@ -136,6 +137,7 @@ export type HistorySaveMessage = {
   elapsedMs?: number;
   firstTokenMs?: number | null;
   stopped?: boolean;
+  finishReason?: string | null;
 };
 
 export type HistorySaveResult = {

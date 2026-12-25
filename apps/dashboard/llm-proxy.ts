@@ -56,6 +56,7 @@ type HistoryMessage = {
   elapsedMs: number | null;
   firstTokenMs: number | null;
   stopped: boolean;
+  finishReason: string | null;
 };
 
 type HistoryConversationRow = {
@@ -76,6 +77,7 @@ type HistoryMessageRow = {
   elapsed_ms: number | null;
   first_token_ms: number | null;
   stopped: number;
+  finish_reason: string | null;
   created_at: number;
 };
 
@@ -198,6 +200,7 @@ function sanitizeHistoryMessages(raw: unknown): HistoryMessage[] | null {
       elapsedMs: finiteNumber(entry.elapsedMs),
       firstTokenMs: finiteNumber(entry.firstTokenMs),
       stopped: entry.stopped === true,
+      finishReason: typeof entry.finishReason === "string" ? entry.finishReason.slice(0, 32) : null,
     });
   }
 
@@ -233,6 +236,7 @@ function mapHistoryMessageRow(row: HistoryMessageRow) {
     elapsedMs: row.elapsed_ms,
     firstTokenMs: row.first_token_ms,
     stopped: Boolean(row.stopped),
+    finishReason: row.finish_reason,
     createdAt: row.created_at,
   };
 }
@@ -279,6 +283,7 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
         elapsed_ms REAL,
         first_token_ms REAL,
         stopped INTEGER NOT NULL DEFAULT 0,
+        finish_reason TEXT,
         position INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
@@ -286,6 +291,12 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
       CREATE INDEX IF NOT EXISTS idx_messages_conversation
         ON messages(conversation_id, position);
     `);
+    const columns = db.prepare("PRAGMA table_info(messages)").all() as Array<{
+      name: string;
+    }>;
+    if (!columns.some((column) => column.name === "finish_reason")) {
+      db.exec("ALTER TABLE messages ADD COLUMN finish_reason TEXT");
+    }
     database = db;
     return db;
   }
@@ -332,7 +343,7 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
     const messages = db
       .prepare(
         `SELECT id, role, content, reasoning, usage_json, model, thinking_mode,
-                elapsed_ms, first_token_ms, stopped, created_at
+                elapsed_ms, first_token_ms, stopped, finish_reason, created_at
          FROM messages
          WHERE conversation_id = ?
          ORDER BY position ASC`,
@@ -386,8 +397,9 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
       const insert = db.prepare(
         `INSERT INTO messages (
           id, conversation_id, role, content, reasoning, usage_json, model,
-          thinking_mode, elapsed_ms, first_token_ms, stopped, position, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          thinking_mode, elapsed_ms, first_token_ms, stopped, finish_reason,
+          position, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       messages.forEach((message, index) => {
         insert.run(
@@ -402,6 +414,7 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
           message.elapsedMs,
           message.firstTokenMs,
           message.stopped ? 1 : 0,
+          message.finishReason,
           index,
           now,
         );
