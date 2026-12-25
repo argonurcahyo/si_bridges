@@ -1,28 +1,30 @@
-import { Database, Loader2, Trash2 } from "lucide-react";
+import { Database, Loader2, Plus, Trash2 } from "lucide-react";
 import { Panel } from "@/components/shared/Panel";
 import { Button } from "@/components/ui/button";
 import { teks } from "@/i18n/teks";
 import { formatAngka, formatWaktuWib } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { HistoryConversationSummary } from "@/services/llmPlaygroundService";
 
 type LlmHistoryPanelProps = {
-  conversationId: string | null;
-  title: string | null;
-  messageCount: number;
-  savedAt: number | null;
-  saving: boolean;
+  conversations: HistoryConversationSummary[];
+  activeId: string | null;
   loading: boolean;
+  saving: boolean;
   error: string | null;
-  onDelete: () => void;
+  onNew: () => void;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
 };
 
 export function LlmHistoryPanel({
-  conversationId,
-  title,
-  messageCount,
-  savedAt,
-  saving,
+  conversations,
+  activeId,
   loading,
+  saving,
   error,
+  onNew,
+  onSelect,
   onDelete,
 }: LlmHistoryPanelProps) {
   const t = teks.playground.history;
@@ -30,27 +32,74 @@ export function LlmHistoryPanel({
   return (
     <Panel title={t.judul} description={t.deskripsi} icon={Database} tone="emerald">
       <div className="space-y-4">
-        <dl className="grid gap-2 text-xs">
-          <div className="flex items-start justify-between gap-3">
-            <dt className="text-muted-foreground shrink-0">{t.judulPercakapan}</dt>
-            <dd
-              className="max-w-[230px] truncate text-right font-medium"
-              title={title ?? undefined}
-            >
-              {loading ? teks.playground.memuat : (title ?? t.belumAda)}
-            </dd>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted-foreground">{t.jumlahPesan}</dt>
-            <dd className="font-semibold tabular-nums">{formatAngka(messageCount, 0)}</dd>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted-foreground">{t.terakhirDisimpan}</dt>
-            <dd className="font-semibold tabular-nums">
-              {savedAt ? formatWaktuWib(new Date(savedAt)) : "—"}
-            </dd>
-          </div>
-        </dl>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-muted-foreground text-[11px] font-semibold tracking-wide uppercase">
+            {t.daftarThread} ({conversations.length})
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onNew}
+            disabled={saving || loading}
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            {t.threadBaru}
+          </Button>
+        </div>
+
+        {loading ? (
+          <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            {teks.playground.memuat}
+          </p>
+        ) : conversations.length === 0 ? (
+          <p className="text-muted-foreground rounded-lg border border-dashed p-3 text-xs">
+            {t.kosong}
+          </p>
+        ) : (
+          <ul className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+            {conversations.map((conversation) => {
+              const active = conversation.id === activeId;
+              return (
+                <li
+                  key={conversation.id}
+                  className={cn(
+                    "flex items-center gap-1 rounded-lg border p-1 transition-colors",
+                    active
+                      ? "border-emerald-500/40 bg-emerald-500/10"
+                      : "hover:bg-muted/50 border-transparent",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelect(conversation.id)}
+                    aria-current={active ? "true" : undefined}
+                    className="min-w-0 flex-1 cursor-pointer px-2 py-1.5 text-left"
+                  >
+                    <span className="block truncate text-xs font-medium">{conversation.title}</span>
+                    <span className="text-muted-foreground block text-[10px] tabular-nums">
+                      {formatAngka(conversation.messageCount, 0)} {t.pesan} ·{" "}
+                      {formatWaktuWib(new Date(conversation.updatedAt))}
+                      {active ? ` · ${t.aktif}` : ""}
+                    </span>
+                  </button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => onDelete(conversation.id)}
+                    disabled={saving}
+                    aria-label={`${t.hapusThread}: ${conversation.title}`}
+                    title={t.hapusThread}
+                  >
+                    <Trash2 className="size-3" aria-hidden="true" />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
         {error ? (
           <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-[11px] break-words text-rose-700 dark:text-rose-300">
@@ -58,23 +107,7 @@ export function LlmHistoryPanel({
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-          <p className="text-muted-foreground max-w-[220px] text-[11px]">{t.catatanDb}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onDelete}
-            disabled={!conversationId || saving || loading}
-          >
-            {saving ? (
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Trash2 className="size-3.5" aria-hidden="true" />
-            )}
-            {t.hapus}
-          </Button>
-        </div>
+        <p className="text-muted-foreground border-t pt-3 text-[11px]">{t.catatanDb}</p>
       </div>
     </Panel>
   );

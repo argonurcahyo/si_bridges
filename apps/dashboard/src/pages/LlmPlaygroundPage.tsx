@@ -31,11 +31,14 @@ import { formatAngka, formatWaktuWib } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   deleteConversationHistory,
+  fetchConversation,
+  fetchConversationList,
   fetchLatestConversation,
   fetchLlmMeta,
   saveConversationHistory,
   streamChat,
   type ChatUsage,
+  type HistoryConversationSummary,
   type LlmConversationMessage,
   type LlmMeta,
   type ThinkingMode,
@@ -94,12 +97,11 @@ export function LlmPlaygroundPage() {
   const [lastPromptTokens, setLastPromptTokens] = useState<number | null>(null);
 
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [historyTitle, setHistoryTitle] = useState<string | null>(null);
-  const [historyMessageCount, setHistoryMessageCount] = useState(0);
   const [historySavedAt, setHistorySavedAt] = useState<number | null>(null);
   const [historySaving, setHistorySaving] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<HistoryConversationSummary[]>([]);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -135,12 +137,27 @@ export function LlmPlaygroundPage() {
     messagesRef.current = messages;
   }, [messages]);
 
+  const refreshConversationList = useCallback(async () => {
+    try {
+      const list = await fetchConversationList();
+      setConversations(list);
+      return list;
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const conversation = await fetchLatestConversation();
+        const [conversation, list] = await Promise.all([
+          fetchLatestConversation(),
+          fetchConversationList(),
+        ]);
         if (cancelled) return;
+        setConversations(list);
         if (conversation && conversation.messages.length > 0 && messagesRef.current.length === 0) {
           const loadedMessages: UiMessage[] = conversation.messages.map((message) => ({
             id: message.id,
@@ -157,8 +174,6 @@ export function LlmPlaygroundPage() {
           conversationIdRef.current = conversation.id;
           setMessages(loadedMessages);
           setConversationId(conversation.id);
-          setHistoryTitle(conversation.title);
-          setHistoryMessageCount(conversation.messages.length);
           setHistorySavedAt(conversation.updatedAt);
         }
       } catch (error) {
@@ -197,38 +212,40 @@ export function LlmPlaygroundPage() {
     applyRecommended(mode);
   };
 
-  const persistConversation = useCallback(async (nextMessages: UiMessage[], mode: ThinkingMode) => {
-    if (nextMessages.length === 0) return;
-    setHistorySaving(true);
-    try {
-      const result = await saveConversationHistory(
-        conversationIdRef.current,
-        nextMessages.map((message) => ({
-          id: message.id,
-          role: message.role,
-          content: message.content,
-          reasoning: message.reasoning,
-          usage: message.usage ?? null,
-          model: message.model,
-          thinkingMode: mode,
-          elapsedMs: message.elapsedMs,
-          firstTokenMs: message.firstTokenMs,
-          stopped: message.stopped,
-        })),
-        mode,
-      );
-      conversationIdRef.current = result.conversationId;
-      setConversationId(result.conversationId);
-      setHistoryTitle(result.title);
-      setHistoryMessageCount(result.messageCount);
-      setHistorySavedAt(result.updatedAt);
-      setHistoryError(null);
-    } catch (error) {
-      setHistoryError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setHistorySaving(false);
-    }
-  }, []);
+  const persistConversation = useCallback(
+    async (nextMessages: UiMessage[], mode: ThinkingMode) => {
+      if (nextMessages.length === 0) return;
+      setHistorySaving(true);
+      try {
+        const result = await saveConversationHistory(
+          conversationIdRef.current,
+          nextMessages.map((message) => ({
+            id: message.id,
+            role: message.role,
+            content: message.content,
+            reasoning: message.reasoning,
+            usage: message.usage ?? null,
+            model: message.model,
+            thinkingMode: mode,
+            elapsedMs: message.elapsedMs,
+            firstTokenMs: message.firstTokenMs,
+            stopped: message.stopped,
+          })),
+          mode,
+        );
+        conversationIdRef.current = result.conversationId;
+        setConversationId(result.conversationId);
+        setHistorySavedAt(result.updatedAt);
+        setHistoryError(null);
+        void refreshConversationList();
+      } catch (error) {
+        setHistoryError(error instanceof Error ? error.message : String(error));
+      } finally {
+        setHistorySaving(false);
+      }
+    },
+    [refreshConversationList],
+  );
 
   const handleSend = async () => {
     const text = input.trim();
@@ -396,8 +413,10 @@ export function LlmPlaygroundPage() {
       if (messagesToSave && sessionVersionRef.current === version) {
         await persistConversation(messagesToSave, modeAtSend);
       }
-      setLoading(false);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        setLoading(false);
+        abortRef.current = null;
+      }
       void loadMeta(false);
     }
   };
@@ -406,29 +425,87 @@ export function LlmPlaygroundPage() {
     abortRef.current?.abort();
   };
 
-  const handleClear = async () => {
+  const cancelActiveRun = () => {
     abortRef.current?.abort();
+    abortRef.current = null;
     sessionVersionRef.current += 1;
-    const currentId = conversationIdRef.current;
+    setLoading(false);
+  };
+
+  const handleNewThread = () => {
+    cancelActiveRun();
     conversationIdRef.current = null;
+    messagesRef.current = [];
     setConversationId(null);
     setMessages([]);
-    messagesRef.current = [];
     setChatError(null);
-    setHistoryTitle(null);
-    setHistoryMessageCount(0);
     setHistorySavedAt(null);
-    if (currentId) {
-      setHistorySaving(true);
-      try {
-        await deleteConversationHistory(currentId);
-        setHistoryError(null);
-      } catch (error) {
-        setHistoryError(error instanceof Error ? error.message : String(error));
-      } finally {
-        setHistorySaving(false);
-      }
+    setHistoryError(null);
+  };
+
+  const handleSelectThread = async (id: string) => {
+    if (id === conversationIdRef.current || historyLoading) return;
+    cancelActiveRun();
+    conversationIdRef.current = id;
+    setConversationId(id);
+    setHistoryLoading(true);
+    setChatError(null);
+    try {
+      const conversation = await fetchConversation(id);
+      const loadedMessages: UiMessage[] = conversation.messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        reasoning: message.reasoning ?? "",
+        usage: message.usage,
+        elapsedMs: message.elapsedMs ?? undefined,
+        firstTokenMs: message.firstTokenMs,
+        stopped: message.stopped,
+        model: message.model,
+      }));
+      messagesRef.current = loadedMessages;
+      setMessages(loadedMessages);
+      setHistorySavedAt(conversation.updatedAt);
+      setHistoryError(null);
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : String(error));
+      void refreshConversationList();
+    } finally {
+      setHistoryLoading(false);
     }
+  };
+
+  const handleDeleteThread = async (id: string) => {
+    const deletingActive = id === conversationIdRef.current;
+    if (deletingActive) {
+      cancelActiveRun();
+      conversationIdRef.current = null;
+      messagesRef.current = [];
+      setConversationId(null);
+      setMessages([]);
+      setChatError(null);
+      setHistorySavedAt(null);
+    }
+    setHistorySaving(true);
+    try {
+      await deleteConversationHistory(id);
+      setHistoryError(null);
+      await refreshConversationList();
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setHistorySaving(false);
+    }
+  };
+
+  const handleClear = async () => {
+    const currentId = conversationIdRef.current;
+    cancelActiveRun();
+    if (!currentId) {
+      handleNewThread();
+      return;
+    }
+    await handleDeleteThread(currentId);
   };
 
   const handleResetSession = () => {
@@ -815,14 +892,14 @@ export function LlmPlaygroundPage() {
           </Panel>
 
           <LlmHistoryPanel
-            conversationId={conversationId}
-            title={historyTitle}
-            messageCount={historyMessageCount}
-            savedAt={historySavedAt}
-            saving={historySaving}
+            conversations={conversations}
+            activeId={conversationId}
             loading={historyLoading}
+            saving={historySaving}
             error={historyError}
-            onDelete={() => void handleClear()}
+            onNew={handleNewThread}
+            onSelect={(id) => void handleSelectThread(id)}
+            onDelete={(id) => void handleDeleteThread(id)}
           />
         </div>
       </div>

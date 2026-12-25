@@ -23,7 +23,7 @@ pnpm install
 pnpm dev
 ```
 
-Untuk `/playground`, isi `LLM_API_KEY` di `apps/dashboard/.env.local` (tanpa prefix `VITE_`, server-side saja) atau environment variable, lalu jalankan `pnpm dev`. API key tidak pernah dikirim ke browser; proxy `/api/llm/*` hanya aktif lewat `pnpm dev` / `pnpm preview`. Riwayat chat playground otomatis disimpan ke SQLite lokal di `apps/dashboard/.data/llm-playground.sqlite` (gitignored); tombol Clear / Hapus riwayat akan menghapusnya dari DB.
+Untuk `/playground`, isi `LLM_API_KEY` di `apps/dashboard/.env.local` (tanpa prefix `VITE_`, server-side saja) atau environment variable, lalu jalankan `pnpm dev`. API key tidak pernah dikirim ke browser; proxy `/api/llm/*` hanya aktif lewat `pnpm dev` / `pnpm preview`. Riwayat chat playground mendukung multi-thread dan otomatis disimpan ke SQLite lokal di `apps/dashboard/.data/llm-playground.sqlite` (gitignored). Gunakan panel Local history untuk membuat thread baru, berpindah thread, atau menghapus thread.
 
 ## Skrip
 

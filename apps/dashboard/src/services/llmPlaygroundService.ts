@@ -117,6 +117,14 @@ export type HistoryConversation = {
   messages: HistoryMessage[];
 };
 
+export type HistoryConversationSummary = {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messageCount: number;
+};
+
 export type HistorySaveMessage = {
   id: string;
   role: "user" | "assistant";
@@ -144,6 +152,30 @@ export async function fetchLatestConversation(): Promise<HistoryConversation | n
     throw new Error(parseErrorBody(text, response.status));
   }
   const body = (await response.json()) as { conversation: HistoryConversation | null };
+  return body.conversation;
+}
+
+export async function fetchConversationList(): Promise<HistoryConversationSummary[]> {
+  const response = await fetch("/api/llm/history", { cache: "no-store" });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(parseErrorBody(text, response.status));
+  }
+  const body = (await response.json()) as {
+    conversations: HistoryConversationSummary[];
+  };
+  return body.conversations;
+}
+
+export async function fetchConversation(id: string): Promise<HistoryConversation> {
+  const response = await fetch(`/api/llm/history/${encodeURIComponent(id)}`, {
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(parseErrorBody(text, response.status));
+  }
+  const body = (await response.json()) as { conversation: HistoryConversation };
   return body.conversation;
 }
 

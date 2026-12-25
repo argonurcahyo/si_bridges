@@ -297,7 +297,7 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
     }
   }
 
-  function listConversations(limit = 20) {
+  function listConversations(limit = 50) {
     const db = getDb();
     const rows = db
       .prepare(
@@ -318,16 +318,15 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
     }));
   }
 
-  function loadLatestConversation() {
+  function loadConversation(conversationId: string) {
     const db = getDb();
     const row = db
       .prepare(
         `SELECT id, title, created_at, updated_at
          FROM conversations
-         ORDER BY updated_at DESC
-         LIMIT 1`,
+         WHERE id = ?`,
       )
-      .get() as HistoryConversationRow | undefined;
+      .get(conversationId) as HistoryConversationRow | undefined;
     if (!row) return null;
 
     const messages = db
@@ -346,6 +345,19 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
       updatedAt: row.updated_at,
       messages: messages.map(mapHistoryMessageRow),
     };
+  }
+
+  function loadLatestConversation() {
+    const db = getDb();
+    const row = db
+      .prepare(
+        `SELECT id
+         FROM conversations
+         ORDER BY updated_at DESC
+         LIMIT 1`,
+      )
+      .get() as { id: string } | undefined;
+    return row ? loadConversation(row.id) : null;
   }
 
   function saveConversationSnapshot(conversationIdRaw: string | null, messages: HistoryMessage[]) {
@@ -555,13 +567,22 @@ export function createLlmProxyPlugin(options: LlmProxyOptions): Plugin {
       }
 
       if (url.pathname.startsWith("/api/llm/history/")) {
-        if (req.method !== "DELETE") {
-          sendJson(res, 405, { error: { message: "Gunakan DELETE." } });
+        const conversationId = decodeURIComponent(url.pathname.slice("/api/llm/history/".length));
+        if (req.method === "GET") {
+          const conversation = loadConversation(conversationId);
+          if (!conversation) {
+            sendJson(res, 404, { error: { message: "Percakapan tidak ditemukan." } });
+            return;
+          }
+          sendJson(res, 200, { conversation });
           return;
         }
-        const conversationId = decodeURIComponent(url.pathname.slice("/api/llm/history/".length));
-        deleteConversation(conversationId);
-        sendJson(res, 200, { deleted: true });
+        if (req.method === "DELETE") {
+          deleteConversation(conversationId);
+          sendJson(res, 200, { deleted: true });
+          return;
+        }
+        sendJson(res, 405, { error: { message: "Gunakan GET atau DELETE." } });
         return;
       }
 
